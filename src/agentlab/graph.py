@@ -1,0 +1,99 @@
+"""The multi-agent graph:  planner -> N parallel workers -> synthesizer -> judge
+
+    START -> planner --Send x N--> worker (parallel) -> synthesizer -> judge -> END
+
+Failure policies (the variable in the experiment) decide what a worker does when it fails:
+  - fail_fast:  first failure aborts the whole run (no answer)
+  - retry:      retry the worker up to MAX_ATTEMPTS, then give up on that subtask
+  - partial:    keep going with whatever succeeded; tell the synthesizer what's missing
+  - validated:  partial + reject worker answers with no sources (catches silent hallucination)
+"""
+
+from typing import Callable, Literal
+
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Send
+
+from agentlab import prompts
+from agentlab.faults import FaultConfig, InjectedCrash, InjectedTimeout
+from agentlab.state import GraphState, Plan, Verdict, WorkerInput, WorkerResult
+
+Policy = Literal["fail_fast", "retry", "partial", "validated"]
+MAX_ATTEMPTS = 3
+
+
+class RunAborted(Exception):
+    """Raised under fail_fast when any worker fails."""
+
+
+def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, policy: Policy, run_id: int = 0):
+
+    def planner(state: GraphState) -> dict:
+        plan = llm.structured(prompts.PLANNER_SYSTEM, state["question"], Plan, effort="medium")
+        return {"plan": plan}
+
+    def fan_out(state: GraphState) -> list[Send]:
+        # One Send per subtask = LangGraph runs those worker calls in parallel
+        return [Send("worker", {"subtask": t}) for t in state["plan"].subtasks]
+
+    def attempt_once(subtask, attempt: int) -> WorkerResult:
+        fault = faults.pick(run_id, subtask.id, attempt)
+        base = {"subtask_id": subtask.id, "question": subtask.question, "attempts": attempt}
+        if fault == "crash":
+            raise InjectedCrash(f"worker {subtask.id} crashed")
+        if fault == "timeout":
+            raise InjectedTimeout(f"worker {subtask.id} timed out")
+        if fault == "empty":
+            return WorkerResult(**base, status="ok", answer="")
+        if fault == "hallucinate":
+            return WorkerResult(**base, status="ok", answer=prompts.FABRICATED_ANSWER, sources=[])
+
+        chunks = search(subtask.question)
+        answer = llm.structured(prompts.WORKER_SYSTEM, prompts.worker_prompt(subtask.question, chunks),
+                                prompts.WorkerAnswer, effort="low")
+        return WorkerResult(**base, status="ok", answer=answer.answer, sources=answer.sources)
+
+    def worker(inp: WorkerInput) -> dict:
+        subtask = inp["subtask"]
+        attempts = MAX_ATTEMPTS if policy in ("retry", "validated") else 1
+        result = None
+        for attempt in range(1, attempts + 1):
+            try:
+                result = attempt_once(subtask, attempt)
+            except (InjectedCrash, InjectedTimeout) as e:
+                status = "timeout" if isinstance(e, InjectedTimeout) else "failed"
+                result = WorkerResult(subtask_id=subtask.id, question=subtask.question,
+                                      status=status, error=str(e), attempts=attempt)
+                continue
+            if policy == "validated" and (not result.answer.strip() or not result.sources):
+                result.status, result.error = "empty", "no answer or no sources"
+                continue
+            break
+
+        if policy == "fail_fast" and result.status != "ok":
+            raise RunAborted(result.error)
+        return {"results": [result]}  # reducer appends this to state["results"]
+
+    def synthesizer(state: GraphState) -> dict:
+        ok = [r for r in state["results"] if r.status == "ok"]
+        missing = [r for r in state["results"] if r.status != "ok"]
+        answer = llm.structured(prompts.SYNTH_SYSTEM, prompts.synth_prompt(state["question"], ok, missing),
+                                prompts.FinalAnswer, effort="medium")
+        return {"final_answer": answer.answer}
+
+    def judge(state: GraphState) -> dict:
+        verdict = llm.structured(prompts.JUDGE_SYSTEM, prompts.judge_prompt(state["question"], state["final_answer"],
+                                 state["results"]), Verdict, effort="high")
+        return {"verdict": verdict}
+
+    g = StateGraph(GraphState)
+    g.add_node("planner", planner)
+    g.add_node("worker", worker)
+    g.add_node("synthesizer", synthesizer)
+    g.add_node("judge", judge)
+    g.add_edge(START, "planner")
+    g.add_conditional_edges("planner", fan_out, ["worker"])
+    g.add_edge("worker", "synthesizer")  # waits for every parallel worker before running
+    g.add_edge("synthesizer", "judge")
+    g.add_edge("judge", END)
+    return g.compile()
