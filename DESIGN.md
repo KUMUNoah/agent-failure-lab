@@ -24,7 +24,7 @@ START -> planner --Send x N--> worker (parallel) -> synthesizer -> judge -> END
 5. **Four fault types, loud to quiet:** crash, timeout, empty answer, hallucination (confident, unsourced). The quiet ones are the real danger: nothing raises, so only validation or the judge can catch them.
 6. **One LLM wrapper** (`llm.py`). Nodes never call the SDK directly, so tests use `FakeLLM` (free, offline), and token use is counted in one place.
 7. **Structured outputs everywhere** (Pydantic schemas + `messages.parse`). Every model output is validated, so a malformed response is a clear error, not a silent parsing bug.
-8. **Effort per role:** planner `medium`, workers `low` (simple lookups, many calls), judge `high` (the measurement must be careful).
+8. **Model and effort per role:** planner and synthesizer on Claude Opus 5.5 at `medium`, judge on Opus 5.5 at `high` (the measurement must be careful), workers on Claude Haiku 5.5 at `low` (simple sourced lookups, the most calls per run, so the cheapest model).
 
 ## The experiment
 

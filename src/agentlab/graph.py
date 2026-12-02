@@ -16,6 +16,7 @@ from langgraph.types import Send
 
 from agentlab import prompts
 from agentlab.faults import FaultConfig, InjectedCrash, InjectedTimeout
+from agentlab.llm import WORKER_MODEL
 from agentlab.state import GraphState, Plan, Verdict, WorkerInput, WorkerResult
 
 Policy = Literal["fail_fast", "retry", "partial", "validated"]
@@ -50,7 +51,7 @@ def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, p
 
         chunks = search(subtask.question)
         answer = llm.structured(prompts.WORKER_SYSTEM, prompts.worker_prompt(subtask.question, chunks),
-                                prompts.WorkerAnswer, effort="low")
+                                prompts.WorkerAnswer, effort="low", model=WORKER_MODEL)
         return WorkerResult(**base, status="ok", answer=answer.answer, sources=answer.sources)
 
     def worker(inp: WorkerInput) -> dict:

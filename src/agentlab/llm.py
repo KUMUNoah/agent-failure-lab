@@ -14,7 +14,8 @@ from pydantic import BaseModel
 
 T = TypeVar("T", bound=BaseModel)
 
-MODEL = os.getenv("AGENTLAB_MODEL", "claude-opus-5-5")
+MODEL = os.getenv("AGENTLAB_MODEL", "claude-opus-5-5")  # planner, synthesizer, judge
+WORKER_MODEL = os.getenv("AGENTLAB_WORKER_MODEL", "claude-haiku-5-5")  # many simple lookups
 
 
 class LLM:
@@ -23,9 +24,10 @@ class LLM:
         self.model = model
         self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
 
-    def structured(self, system: str, prompt: str, schema: type[T], effort: str = "medium") -> T:
+    def structured(self, system: str, prompt: str, schema: type[T], effort: str = "medium",
+                   model: str | None = None) -> T:
         response = self.client.messages.parse(
-            model=self.model,
+            model=model or self.model,
             max_tokens=16000,
             system=system,
             messages=[{"role": "user", "content": prompt}],
@@ -47,7 +49,8 @@ class FakeLLM:
         self.responses = responses  # schema class -> object or callable(prompt) -> object
         self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
 
-    def structured(self, system: str, prompt: str, schema: type[T], effort: str = "medium") -> T:
+    def structured(self, system: str, prompt: str, schema: type[T], effort: str = "medium",
+                   model: str | None = None) -> T:
         self.usage["calls"] += 1
         r = self.responses[schema]
         return r(prompt) if callable(r) else r
