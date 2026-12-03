@@ -1,7 +1,7 @@
 """Prompts and output schemas for each role.
 
-The planner prompt and the judge rubric are marked TODO(Noah): they are the two
-design decisions that most shape the results, so you write them.
+The judge rubric is marked TODO(Noah). The planner prompt was chosen by measurement:
+see planner_variants.py and plan_eval.py.
 """
 
 from pydantic import BaseModel, Field
@@ -16,12 +16,10 @@ class FinalAnswer(BaseModel):
     answer: str
 
 
-# TODO(Noah): write the planner prompt. Decide: how many subtasks, how independent they must be,
-# and what makes a good split. Placeholder below just gets the graph running.
-PLANNER_SYSTEM = (
-    "Split the user's medical question into 2-4 independent sub-questions "
-    "that can each be answered alone from a dermatology knowledge base."
-)
+# Planner prompt chosen by the planner eval (evals/planner_eval_results.md): the "rules" variant.
+# It beat the one-line baseline (judge 4.93 vs 4.37) and used 44% fewer sub-questions; a worked
+# example added nothing, and splitting by condition bundled multi-part questions.
+from agentlab.planner_variants import RULES as PLANNER_SYSTEM  # noqa: E402
 
 WORKER_SYSTEM = (
     "Answer the sub-question using only the provided sources. "

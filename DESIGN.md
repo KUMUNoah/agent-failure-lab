@@ -26,6 +26,27 @@ START -> planner --Send x N--> worker (parallel) -> synthesizer -> judge -> END
 7. **Structured outputs everywhere** (Pydantic schemas + `messages.parse`). Every model output is validated, so a malformed response is a clear error, not a silent parsing bug.
 8. **Model and effort per role:** planner and synthesizer on Claude Opus 5.5 at `medium`, judge on Opus 5.5 at `high` (the measurement must be careful), workers on Claude Haiku 5.5 at `low` (simple sourced lookups, the most calls per run, so the cheapest model).
 
+## Planner prompt: chosen by eval, not by taste
+
+`python -m agentlab.plan_eval run` compares 5 planner prompts on 30 hand-written questions
+(`evals/planner_questions.json`, each with reference aspects a complete plan must cover), 2 repeats each.
+Plans are scored by exact checks (sub-question count in the expected range, duplicates, out-of-scope
+conditions kept) and by a blind Opus 5.5 judge on a 5-criterion rubric. Full table: `evals/planner_eval_results.md`.
+
+| Prompt | Judge (1-5) | Count in range | Avg sub-questions | $ / plan |
+|---|---|---|---|---|
+| baseline (one line) | 4.37 | 20% | 3.9 | 0.0073 |
+| **rules (chosen)** | **4.93** | **100%** | 2.2 | 0.0068 |
+| rules + worked example | 4.93 | 97% | 2.3 | 0.0067 |
+| one sub-question per condition | 4.64 | 73% | 1.9 | 0.0068 |
+| rules on Haiku 5.5 | 4.83 | 95% | 2.1 | 0.0002 |
+
+- The baseline over-splits: 4 sub-questions for a one-fact question, so 4 worker calls and 4 chances to fail.
+- The worked example added nothing, so it was left out (shorter prompt).
+- Splitting by condition bundles multi-part questions into one sub-question (multi-part score 4.21).
+- Haiku is close (4.83) at ~1/34 the cost but weaker on vague and out-of-scope questions; Opus stays the planner.
+- Caveat: scores cluster near 5, so the judge must be checked against hand labels (`export-labels`, `agreement`).
+
 ## The experiment
 
 Independent variables: failure policy x fault rate (0%, 10%, 30%, 50%) x fault type.

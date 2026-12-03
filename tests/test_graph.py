@@ -51,3 +51,13 @@ def test_validated_rejects_unsourced_answers():
     graph = build_graph(fake_llm(), search, FaultConfig(rate=1.0, types=["hallucinate"]), "validated")
     out = graph.invoke({"question": QUESTION})
     assert all(r.status != "ok" for r in out["results"])  # every fabricated answer was caught
+
+
+def test_plan_checks():
+    from agentlab.plan_eval import checks
+    from agentlab.state import Plan, SubTask
+    q = {"expected": [2, 2], "out_of_scope": ["eczema"]}
+    plan = Plan(subtasks=[SubTask(id=1, question="What does eczema look like?"),
+                          SubTask(id=2, question="What does eczema look like?")])
+    c = checks(q, plan)
+    assert c["count_in_range"] and c["near_duplicates"] == 1 and c["out_of_scope_kept"] is True

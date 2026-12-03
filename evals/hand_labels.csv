@@ -1,0 +1,54 @@
+row,question,plan,coverage,independence,self_contained,focus,granularity
+0,"What are the risk factors for squamous cell carcinoma, and how can I prevent it?","1. What are the risk factors for squamous cell carcinoma?
+2. How can squamous cell carcinoma be prevented?",,,,,
+1,How can I tell a seborrheic keratosis apart from a melanoma?,"1. What are the typical clinical features of a seborrheic keratosis (appearance, texture, color, borders, 'stuck-on' look, common locations, age of onset)?
+2. What are the warning signs and clinical features of melanoma, including the ABCDE criteria and the 'ugly duckling' sign?
+3. What dermoscopic features help distinguish seborrheic keratosis (e.g., milia-like cysts, comedo-like openings, fissures and ridges) from melanoma (e.g., atypical network, streaks, blue-white veil)?
+4. When should a pigmented lesion that looks like a seborrheic keratosis be evaluated by a dermatologist or biopsied to rule out melanoma, and how is the diagnosis confirmed?",,,,,
+2,Can a mole turn into melanoma?,"1. How often do existing benign moles (nevi) transform into melanoma, and what proportion of melanomas arise from pre-existing moles versus de novo?
+2. What warning signs (e.g., ABCDE criteria, evolving changes, 'ugly duckling' sign) suggest a mole may be developing into melanoma?
+3. What risk factors increase the likelihood of a mole becoming melanoma, such as atypical/dysplastic nevi, large congenital nevi, high mole count, UV exposure, and family history?
+4. When should a mole be evaluated by a dermatologist, and how are suspicious moles diagnosed (dermoscopy, biopsy) and monitored?",,,,,
+3,A spot on my back is bleeding and growing. Should I be worried?,"1. Which of these skin conditions commonly cause a lesion that bleeds: actinic keratosis, basal cell carcinoma, melanoma, melanocytic nevus, seborrheic keratosis, or squamous cell carcinoma?
+2. Which of these skin conditions commonly cause a lesion that grows or enlarges over time: actinic keratosis, basal cell carcinoma, melanoma, melanocytic nevus, seborrheic keratosis, or squamous cell carcinoma?
+3. What warning signs in a skin lesion, such as bleeding, growth, or change in a mole, mean a person should see a doctor promptly to check for melanoma, basal cell carcinoma, or squamous cell carcinoma?",,,,,
+4,Is a dermatofibroma related to melanoma?,"1. What is a dermatofibroma, and is it benign or malignant? Does it ever turn into melanoma?
+2. What lesions are known to be precursors of melanoma or commonly confused with melanoma, and is dermatofibroma among them?",,,,,
+5,"For melanoma and squamous cell carcinoma, how likely is each to spread and what is the survival rate?","1. For melanoma, how likely is it to spread (metastasize), and what are the survival rates?
+2. For squamous cell carcinoma of the skin, how likely is it to spread (metastasize), and what are the survival rates?",,,,,
+6,"How common are moles, why do they form, and when should one be checked by a doctor?","1. How common are melanocytic nevi (moles) in the general population?
+2. Why do melanocytic nevi (moles) form, and what are their causes and risk factors?
+3. What warning signs or changes in a melanocytic nevus (mole) mean it should be checked by a doctor?",,,,,
+7,Is actinic keratosis a precancerous condition?,"1. What is actinic keratosis, and what are its causes and typical clinical features?
+2. Is actinic keratosis classified as a precancerous (premalignant) lesion, and which type of skin cancer can it progress to?
+3. What is the estimated risk or rate of actinic keratosis progressing to squamous cell carcinoma, and what factors increase that risk?
+4. What are the recommended treatment and monitoring approaches for actinic keratosis to prevent progression to skin cancer?",,,,,
+8,Compare the causes and treatments of actinic keratosis and basal cell carcinoma.,"1. What are the causes and risk factors of actinic keratosis?
+2. What are the causes and risk factors of basal cell carcinoma?
+3. What are the treatments for actinic keratosis?
+4. What are the treatments for basal cell carcinoma?",,,,,
+9,"What causes basal cell carcinoma, how is it treated, and can it spread?","1. For basal cell carcinoma: what causes it (including risk factors), how is it treated, and can basal cell carcinoma spread or metastasize to other parts of the body?",,,,,
+10,"I'm 65 with fair skin and a lot of past sun exposure. Which of these conditions am I at risk for, what should I look for, and how often should I get checked?","1. For a 65-year-old with fair skin and extensive past sun exposure, what is the risk of developing actinic keratosis, what signs or appearance should they look for, and how often should they get skin checks for actinic keratosis?
+2. For a 65-year-old with fair skin and extensive past sun exposure, what is the risk of developing basal cell carcinoma, what signs or appearance should they look for, and how often should they get skin checks for basal cell carcinoma?
+3. For a 65-year-old with fair skin and extensive past sun exposure, what is the risk of developing squamous cell carcinoma, what signs or appearance should they look for, and how often should they get skin checks for squamous cell carcinoma?
+4. For a 65-year-old with fair skin and extensive past sun exposure, what is the risk of developing melanoma, what warning signs should they look for, and how often should they get skin checks for melanoma?",,,,,
+11,Is a dermatofibroma related to melanoma?,"1. What is a dermatofibroma, and is it benign or malignant? Is it related to melanoma?
+2. Which benign skin lesions can melanoma be confused with, and how is melanoma distinguished from benign lesions such as dermatofibroma?",,,,,
+12,How is eczema different from actinic keratosis?,"1. What are the typical appearance, symptoms, causes, and usual body locations of eczema (atopic dermatitis), and how is eczema distinguished from other skin lesions?
+2. What are the typical appearance, symptoms, causes, and usual body locations of actinic keratosis, and what features distinguish actinic keratosis from inflammatory rashes such as eczema?",,,,,
+13,"Which is more dangerous: melanoma, basal cell carcinoma, or squamous cell carcinoma?","1. How dangerous is melanoma, including its likelihood of spreading (metastasis) and its mortality or survival rates?
+2. How dangerous is basal cell carcinoma, including its likelihood of spreading (metastasis) and its mortality or survival rates?
+3. How dangerous is squamous cell carcinoma of the skin, including its likelihood of spreading (metastasis) and its mortality or survival rates?",,,,,
+14,My grandmother had melanoma. Does that raise my risk?,"1. What is the evidence on whether having a first-degree relative (such as a grandmother) with melanoma increases an individual's risk of developing melanoma, and how large is that increase?",,,,,
+15,"What are the risk factors for squamous cell carcinoma, and how can I prevent it?","1. What are the risk factors for squamous cell carcinoma of the skin, and what measures can prevent squamous cell carcinoma?",,,,,
+16,"I have a rough, scaly patch on my face that won't go away. What could it be?","1. How does actinic keratosis typically present on the face? Can it appear as a rough, scaly patch that persists and does not go away, and what features suggest it?
+2. Can squamous cell carcinoma, including squamous cell carcinoma in situ, present on the face as a persistent rough, scaly patch? What features of such a patch suggest squamous cell carcinoma?
+3. Can basal cell carcinoma, such as the superficial type, present on the face as a persistent scaly patch that won't go away? What features of such a patch suggest basal cell carcinoma?
+4. Can seborrheic keratosis appear on the face as a persistent rough or scaly patch? What features of such a patch suggest seborrheic keratosis?",,,,,
+17,What are the differences between melanoma and Merkel cell carcinoma?,"1. What are the key features of melanoma, including its appearance, cause, typical location, and prognosis?
+2. What are the key features of Merkel cell carcinoma, including its appearance, cause, typical location, and prognosis?",,,,,
+18,How do the treatments for actinic keratosis and squamous cell carcinoma differ?,"1. What are the standard treatment options for actinic keratosis, including lesion-directed therapies (e.g., cryotherapy, curettage) and field-directed therapies (e.g., topical 5-fluorouracil, imiquimod, diclofenac, photodynamic therapy)?
+2. What are the standard treatment options for cutaneous squamous cell carcinoma, including surgical excision, Mohs micrographic surgery, radiation therapy, and systemic therapies for advanced or metastatic disease?
+3. How do clinical factors such as lesion thickness, invasion depth, risk stratification, and malignant potential guide the choice between treating a lesion as actinic keratosis versus squamous cell carcinoma?
+4. What follow-up, surveillance, and prevention strategies are recommended after treating actinic keratosis compared with squamous cell carcinoma?",,,,,
+19,Is actinic keratosis a precancerous condition?,"1. Is actinic keratosis considered a precancerous condition, and what is its potential to progress to skin cancer?",,,,,

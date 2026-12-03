@@ -7,6 +7,7 @@ Every node calls `structured(...)` instead of the SDK directly, so we can:
 """
 
 import os
+import threading
 from typing import TypeVar
 
 import anthropic
@@ -18,14 +19,24 @@ MODEL = os.getenv("AGENTLAB_MODEL", "claude-opus-5-5")  # planner, synthesizer, 
 WORKER_MODEL = os.getenv("AGENTLAB_WORKER_MODEL", "claude-haiku-5-5")  # many simple lookups
 
 
+# USD per million tokens (input, output), from Anthropic's pricing
+PRICES = {"claude-opus-5-5": (4.00, 20.00), "claude-haiku-5-5": (0.10, 0.50)}
+
+
+def cost_usd(usage: dict) -> float:
+    inp, out = PRICES.get(usage["model"], (0.0, 0.0))
+    return (usage["input_tokens"] * inp + usage["output_tokens"] * out) / 1e6
+
+
 class LLM:
     def __init__(self, model: str = MODEL):
         self.client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY from the environment
         self.model = model
         self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
+        self._lock = threading.Lock()  # nodes and evals call this from several threads
 
     def structured(self, system: str, prompt: str, schema: type[T], effort: str = "medium",
-                   model: str | None = None) -> T:
+                   model: str | None = None, return_usage: bool = False):
         response = self.client.messages.parse(
             model=model or self.model,
             max_tokens=16000,
@@ -34,12 +45,15 @@ class LLM:
             output_format=schema,
             output_config={"effort": effort},
         )
-        self.usage["calls"] += 1
-        self.usage["input_tokens"] += response.usage.input_tokens
-        self.usage["output_tokens"] += response.usage.output_tokens
+        usage = {"model": model or self.model, "input_tokens": response.usage.input_tokens,
+                 "output_tokens": response.usage.output_tokens}
+        with self._lock:
+            self.usage["calls"] += 1
+            self.usage["input_tokens"] += usage["input_tokens"]
+            self.usage["output_tokens"] += usage["output_tokens"]
         if response.stop_reason == "refusal" or response.parsed_output is None:
             raise RuntimeError(f"no structured output (stop_reason={response.stop_reason})")
-        return response.parsed_output
+        return (response.parsed_output, usage) if return_usage else response.parsed_output
 
 
 class FakeLLM:
@@ -50,7 +64,9 @@ class FakeLLM:
         self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
 
     def structured(self, system: str, prompt: str, schema: type[T], effort: str = "medium",
-                   model: str | None = None) -> T:
+                   model: str | None = None, return_usage: bool = False):
         self.usage["calls"] += 1
         r = self.responses[schema]
-        return r(prompt) if callable(r) else r
+        out = r(prompt) if callable(r) else r
+        usage = {"model": model or MODEL, "input_tokens": 0, "output_tokens": 0}
+        return (out, usage) if return_usage else out
