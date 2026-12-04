@@ -45,7 +45,16 @@ conditions kept) and by a blind Opus 5.5 judge on a 5-criterion rubric. Full tab
 - The worked example added nothing, so it was left out (shorter prompt).
 - Splitting by condition bundles multi-part questions into one sub-question (multi-part score 4.21).
 - Haiku is close (4.83) at ~1/34 the cost but weaker on vague and out-of-scope questions; Opus stays the planner.
-- Caveat: scores cluster near 5, so the judge must be checked against hand labels (`export-labels`, `agreement`).
+- Caveat: scores cluster near 5, so the judge itself was checked (`python -m agentlab.meta_eval`,
+  `evals/judge_validation_results.md`) without hand labels:
+  - **Planted defects:** 5/5 plans were broken in one known way (drop a sub-question, duplicate one, swap condition
+    names for "this condition", merge all, make one depend on another). The judge lowered the targeted criterion on
+    **118/119 (99%)**, always as the lowest score; false alarms on re-judged clean plans: 4%. The one "miss" dropped
+    a sub-question whose content the remaining three already covered.
+  - **Pairwise, both orders:** `rules` beat the baseline on 28/30 questions (0 losses), beat by-condition and
+    Haiku 14-4 (rest ties), and roughly tied the worked-example version (7-3, 20 ties, 6 of them identical plans).
+    Order flipped the pick on 3-27% of questions and plan A was picked 50-65% of the time, so there's some
+    position bias on near-identical plans, which is why each pair is judged in both orders.
 
 ## The experiment
 
