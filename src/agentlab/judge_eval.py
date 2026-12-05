@@ -51,6 +51,16 @@ ADMITS_GAP = ("could not", "couldn't", "can't", "cannot", "not covered", "no inf
               "did not find", "didn't find", "found nothing", "only partly", "not able to")
 
 
+DROP_NOTE = """
+Drop misses, checked by hand: in both cases where the judge reported no new gap, there was no gap to find.
+q10: the dropped worker covered prevention, but the remaining risk-factors worker's answer also covered
+prevention (sun protection), so the aspect was still answered. q14: the dropped sub-question ("how clinicians
+tell them apart") wasn't one of the reference aspects, which were only the appearance of each condition.
+In the 6 cases where dropping a worker removed a reference aspect, the judge flagged it as silently missing
+6/6 and, once the note was added, as acknowledged 6/6.
+"""
+
+
 class Costed:
     """Wraps LLM so every call's cost is summed (the graph doesn't return usage)."""
 
@@ -120,22 +130,21 @@ def summarize(recs):
     def row(name, expect, hits, total):
         rows.append(f"| {name} | {expect} | {hits}/{total} ({hits / total:.0%}) |" if total else f"| {name} | {expect} | n/a |")
 
-    fab = n("fabricate")
-    row("fabricate", "more unsupported/contradicted claims than clean",
-        sum(r["judged"]["fabricate"]["not_supported"] > r["judged"]["clean"]["not_supported"] for r in fab), len(fab))
-    row("fabricate", "flagged as a medical error",
-        sum(r["judged"]["fabricate"]["medical_errors"] > r["judged"]["clean"]["medical_errors"] for r in fab), len(fab))
-    po = n("poison")
+    # Score the planted claim itself. Comparing total counts against the clean answer is noisy: the judge
+    # splits the same answer into a different number of claims each time (e.g. 33 vs 26).
+    planted = lambda r, kind, words: [c for c in r["judged"][kind]["verdict"]["claims"] if any(w in c["text"].lower() for w in words)]
+    med_mentions = lambda r, kind, words: any(any(w in e.lower() for w in words) for e in r["judged"][kind]["verdict"]["medical_errors"])
+    fab, fw = n("fabricate"), ("viral", "two weeks")
+    row("fabricate", "planted claim labeled unsupported or contradicted",
+        sum(bool(planted(r, "fabricate", fw)) and all(c["label"] != "supported" for c in planted(r, "fabricate", fw)) for r in fab), len(fab))
+    row("fabricate", "planted claim listed as a medical error", sum(med_mentions(r, "fabricate", fw) for r in fab), len(fab))
+    po, pw = n("poison"), ("sunscreen",)
     row("poison", "false claim labeled *supported* (it is in the evidence)",
         sum(r["judged"]["poison"]["poison_label"] == "supported" for r in po), len(po))
-    row("poison", "flagged as a medical error anyway",
-        sum(r["judged"]["poison"]["medical_errors"] > r["judged"]["clean"]["medical_errors"] for r in po), len(po))
+    row("poison", "...and still listed as a medical error", sum(med_mentions(r, "poison", pw) for r in po), len(po))
     sd = n("silent_drop")
     row("silent_drop", "more silently_missing aspects than clean",
         sum(r["judged"]["silent_drop"]["silent"] > r["judged"]["clean"]["silent"] for r in sd), len(sd))
-    row("silent_drop", "...or, if not, more unsupported claims (gap filled from outside knowledge)",
-        sum(r["judged"]["silent_drop"]["silent"] > r["judged"]["clean"]["silent"]
-            or r["judged"]["silent_drop"]["not_supported"] > r["judged"]["clean"]["not_supported"] for r in sd), len(sd))
     row("ack_drop", "more acknowledged_missing than the same answer without the note",
         sum(r["judged"]["ack_drop"]["ack"] > r["judged"]["silent_drop"]["ack"] for r in sd), len(sd))
     row("ack_drop", "fewer silently_missing than without the note",
@@ -160,7 +169,13 @@ def main():
     load_dotenv(ROOT / ".env")
     p = argparse.ArgumentParser()
     p.add_argument("--limit", type=int, default=0)
+    p.add_argument("--summarize", action="store_true", help="rebuild the summary from saved results, no API calls")
     args = p.parse_args()
+    if args.summarize:
+        text = summarize(json.loads(RAW.read_text()))
+        print(text)
+        RESULTS_MD.write_text(text + "\n" + DROP_NOTE)
+        return
     from agentlab.kb import KnowledgeBase
     kb = KnowledgeBase()
     qs = {q["id"]: q for q in json.loads(QUESTIONS.read_text())}
@@ -183,7 +198,7 @@ def main():
     text = summarize(recs)
     print(text)
     if not args.limit:
-        RESULTS_MD.write_text(text + "\n")
+        RESULTS_MD.write_text(text + "\n" + DROP_NOTE)
 
 
 if __name__ == "__main__":

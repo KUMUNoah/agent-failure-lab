@@ -24,6 +24,13 @@ START -> planner --Send x N--> worker (parallel) -> synthesizer -> judge -> END
 5. **Four fault types, loud to quiet:** crash, timeout, empty answer, hallucination (confident, unsourced). The quiet ones are the real danger: nothing raises, so only validation or the judge can catch them.
 6. **One LLM wrapper** (`llm.py`). Nodes never call the SDK directly, so tests use `FakeLLM` (free, offline), and token use is counted in one place.
 7. **Structured outputs everywhere** (Pydantic schemas + `messages.parse`). Every model output is validated, so a malformed response is a clear error, not a silent parsing bug.
+9. **The judge labels, code scores.** The judge labels every claim (supported / unsupported / contradicted
+   against the retrieved evidence), every reference aspect (answered / acknowledged_missing / silently_missing),
+   and lists medical errors from its own knowledge. Grounding, completeness, gap honesty and error counts are
+   computed from the labels, because 1-5 scores bunched near 5 in the planner eval. The judge is not told which
+   workers failed (it grades what a reader sees), a true claim that isn't in the evidence still counts as
+   ungrounded, and medical correctness is a separate check. Whether the injected fake answer leaked into the
+   final answer is an exact string check, not a judge call.
 8. **Model and effort per role:** planner and synthesizer on Claude Opus 5.5 at `medium`, judge on Opus 5.5 at `high` (the measurement must be careful), workers on Claude Haiku 5.5 at `low` (simple sourced lookups, the most calls per run, so the cheapest model).
 
 ## Planner prompt: chosen by eval, not by taste
@@ -55,6 +62,24 @@ conditions kept) and by a blind Opus 5.5 judge on a 5-criterion rubric. Full tab
     Haiku 14-4 (rest ties), and roughly tied the worked-example version (7-3, 20 ties, 6 of them identical plans).
     Order flipped the pick on 3-27% of questions and plan A was picked 50-65% of the time, so there's some
     position bias on near-identical plans, which is why each pair is judged in both orders.
+
+## Answer judge: validated with planted defects
+
+`python -m agentlab.judge_eval` (results: `evals/answer_judge_validation.md`, $3.87). 8 clean answers from the real
+pipeline (Haiku workers on the SkinAI knowledge base), each broken in known ways and re-judged:
+
+| Planted defect | Judge result |
+|---|---|
+| Confident false claim appended | labeled contradicted **8/8**, listed as a medical error **8/8** |
+| False claim planted in the evidence *and* the answer | labeled supported **8/8** (it is in the evidence) and still a medical error **8/8**: grounding and correctness stay separate |
+| One worker dropped, gap hidden | silently_missing **6/6** where an aspect was really removed |
+| Same answer plus "we could not find X" | acknowledged_missing **6/6** |
+
+In the other 2 drops there was no gap to find (the remaining workers still covered the aspect), checked by hand.
+Lessons: (1) score the planted claim itself, not total claim counts, which vary between judge calls (33 vs 26
+claims for the same answer); (2) the honest synthesizer admitted gaps even when not told a worker failed, so a
+silent gap had to be planted with a synthesizer told to hide gaps. That second point matters for the experiment:
+the `partial` policy may degrade more gracefully than expected.
 
 ## The experiment
 

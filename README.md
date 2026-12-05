@@ -26,7 +26,11 @@ START -> planner --Send x N--> worker (parallel) -> synthesizer -> judge -> END
 
 Details: [`evals/planner_eval_results.md`](evals/planner_eval_results.md), [`evals/judge_validation_results.md`](evals/judge_validation_results.md), and the design write-up in [`DESIGN.md`](DESIGN.md).
 
-**Next:** connect workers to the SkinAI knowledge base and run the failure-policy experiment.
+## Answer judge
+
+The judge labels each claim (supported / unsupported / contradicted against the retrieved evidence) and each aspect of the question (answered / acknowledged as missing / silently missing), and lists medical errors separately; scores are computed from the labels. On planted defects in 8 real pipeline answers it labeled every injected false claim contradicted (8/8), kept "in the evidence" separate from "medically true" (8/8), and caught every hidden and every acknowledged gap where one was really removed (6/6 each). Details: [`evals/answer_judge_validation.md`](evals/answer_judge_validation.md).
+
+**Next:** run the failure-policy experiment (policies x fault rates x fault types).
 
 ## Run it
 
