@@ -3,3 +3,5 @@ anthropic
 pydantic
 python-dotenv
 pytest
+sentence-transformers
+numpy
