@@ -32,6 +32,7 @@ class WorkerResult(BaseModel):
     sources: list[str] = []
     error: str = ""
     attempts: int = 1
+    planted_error: str = ""  # set only by an injected hallucination: the false claim it contains
     evidence: list[dict] = []  # passages the worker retrieved ({url, content}); the judge checks claims against these
 
 

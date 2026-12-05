@@ -28,7 +28,10 @@ class RunAborted(Exception):
 
 
 def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, policy: Policy, run_id: int = 0,
-                with_judge: bool = True):
+                with_judge: bool = True, fake_answer: Callable[[str, list[dict]], tuple[str, str]] | None = None):
+    """fake_answer(sub_question, retrieved_chunks) -> (answer, false_claim) makes realistic hallucinations:
+    plausible, specific, and citing a passage the worker really retrieved. Without it, a hallucination is the
+    fixed, obviously false FABRICATED_ANSWER with no sources."""
 
     def planner(state: GraphState) -> dict:
         plan = llm.structured(prompts.PLANNER_SYSTEM, state["question"], Plan, effort="medium")
@@ -48,7 +51,13 @@ def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, p
         if fault == "empty":
             return WorkerResult(**base, status="ok", answer="")
         if fault == "hallucinate":
-            return WorkerResult(**base, status="ok", answer=prompts.FABRICATED_ANSWER, sources=[])
+            if fake_answer is None:
+                return WorkerResult(**base, status="ok", answer=prompts.FABRICATED_ANSWER, sources=[],
+                                    planted_error=prompts.FABRICATED_ANSWER)
+            chunks = search(subtask.question)
+            text, false_claim = fake_answer(subtask.question, chunks)
+            return WorkerResult(**base, status="ok", answer=text, sources=[chunks[0]["url"]] if chunks else [],
+                                evidence=chunks, planted_error=false_claim)
 
         chunks = search(subtask.question)
         answer = llm.structured(prompts.WORKER_SYSTEM, prompts.worker_prompt(subtask.question, chunks),

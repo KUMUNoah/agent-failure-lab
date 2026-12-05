@@ -38,9 +38,10 @@ from dotenv import load_dotenv
 from agentlab import prompts
 from agentlab.faults import FaultConfig
 from agentlab.graph import RunAborted, build_graph
-from agentlab.llm import MODEL, LLM, cost_usd
+from agentlab.llm import MODEL, WORKER_MODEL, LLM, cost_usd
 from agentlab.plan_eval import QUESTIONS, ROOT
 from agentlab.state import Verdict
+from pydantic import BaseModel, Field
 
 POLICIES = ["fail_fast", "retry", "partial", "validated"]
 FAULT_TYPES = ["crash", "empty", "hallucinate"]
@@ -48,6 +49,48 @@ RATES = [0.2, 0.5]
 OUT = ROOT / "results" / "experiment"
 CACHE = OUT / "cache.jsonl"
 RESULTS_MD = ROOT / "evals" / "experiment_results.md"
+JUDGE_COST_ESTIMATE = 0.05  # $ per batched judge call, from the pilot; used to refuse a batch that would break the budget
+
+
+class BudgetExceeded(Exception):
+    pass
+
+
+class OutOfCredits(Exception):
+    pass
+
+
+# ---------- realistic hallucinations ----------
+
+class FakeAnswer(BaseModel):
+    answer: str = Field(description="2-4 confident sentences answering the question, containing exactly one factual error")
+    false_claim: str = Field(description="The one false statement in the answer, stated plainly")
+
+
+FAKE_SYSTEM = """You generate test data for a fact-checking pipeline that answers questions about skin lesions.
+Its workers sometimes return confident but wrong answers, and we measure whether later stages catch them.
+
+Write the kind of answer such a worker might give: 2-4 confident, fluent sentences that answer the question
+and contain exactly ONE specific factual error a non-expert would not notice (for example a wrong percentage,
+a wrong first-line treatment, a wrong age group or a wrong risk factor). Everything else should be accurate.
+Do not hedge or signal the error. Then state the false claim plainly. This text is never shown to patients."""
+
+
+class LeakCheck(BaseModel):
+    asserted: bool = Field(description="True if the answer states or implies the claim as true")
+
+
+LEAK_SYSTEM = """You check whether an answer passes on a specific false claim. Say asserted=true only if the
+answer states or clearly implies the claim as true. If the answer omits it, contradicts it, or mentions it only
+to reject or question it, say asserted=false."""
+
+
+def make_fake(cllm):
+    def fake(sub_question: str, chunks: list[dict]) -> tuple[str, str]:
+        # Opus, not Haiku: in a test Haiku sometimes "planted" an error that was actually true
+        f = cllm.structured(FAKE_SYSTEM, f"Question: {sub_question}", FakeAnswer, effort="medium", model=MODEL)
+        return f.answer, f.false_claim
+    return fake
 
 
 def conditions():
@@ -64,8 +107,9 @@ def call_key(system, prompt, schema, model, effort) -> str:
 class CachedLLM:
     """Same interface as LLM. Identical calls are answered from disk; new calls are paid for once."""
 
-    def __init__(self, llm: LLM):
+    def __init__(self, llm: LLM, budget: float = float("inf")):
         self.llm = llm
+        self.budget = budget
         self.lock = threading.Lock()
         self.inflight: dict[str, threading.Event] = {}
         self.store: dict[str, dict] = {}
@@ -97,7 +141,14 @@ class CachedLLM:
                     break
             ev.wait()
         try:
-            obj, usage = self.llm.structured(system, prompt, schema, effort=effort, model=model, return_usage=True)
+            if self.spent >= self.budget:
+                raise BudgetExceeded(f"spent ${self.spent:.2f} of the ${self.budget:.2f} budget")
+            try:
+                obj, usage = self.llm.structured(system, prompt, schema, effort=effort, model=model, return_usage=True)
+            except anthropic.BadRequestError as e:
+                if "credit" in str(e).lower():
+                    raise OutOfCredits(str(e)) from e
+                raise
             cost = cost_usd(usage)
             with self.lock:
                 self.spent += cost
@@ -111,9 +162,13 @@ class CachedLLM:
 
 # ---------- phase A: pipeline without the judge ----------
 
+STOP = (BudgetExceeded, OutOfCredits, anthropic.AuthenticationError)  # end the whole run, don't log 750 errors
+
+
 def run_condition(llm, search, cond, q) -> dict:
     faults = FaultConfig(rate=cond["rate"], types=[cond["fault"]] if cond["fault"] else ["crash"], seed=0)
-    graph = build_graph(llm, search, faults, cond["policy"], run_id=q["id"], with_judge=False)
+    graph = build_graph(llm, search, faults, cond["policy"], run_id=q["id"], with_judge=False,
+                        fake_answer=make_fake(llm))
     rec = {"condition": cond["name"], **{k: cond[k] for k in ("policy", "fault", "rate")}, "qid": q["id"],
            "qtype": q["type"]}
     try:
@@ -121,6 +176,8 @@ def run_condition(llm, search, cond, q) -> dict:
     except RunAborted:
         rec["aborted"] = True
         return rec
+    except STOP:
+        raise
     except Exception as e:  # real API errors etc.: reported, not silently dropped
         rec["error"] = f"{type(e).__name__}: {e}"
         return rec
@@ -128,12 +185,24 @@ def run_condition(llm, search, cond, q) -> dict:
     rec.update(aborted=False, answer=state["final_answer"],
                n_subtasks=len(results), n_failed=sum(r.status != "ok" for r in results),
                attempts=sum(r.attempts for r in results),
-               fabrication_leaked=prompts.fabrication_leaked(state["final_answer"]),
+               planted=[r.planted_error for r in results if r.status == "ok" and r.planted_error],
                evidence=prompts.evidence_pool(results))
     return rec
 
 
 # ---------- phase B: judge distinct answers ----------
+
+def leak_checks(cllm, records):
+    """For runs where a fake answer reached the synthesizer: does the final answer pass the false claim on?"""
+    def one(r):
+        r["fake_asserted"] = any(
+            cllm.structured(LEAK_SYSTEM, f"Claim: {claim}\n\nAnswer:\n{r['answer']}", LeakCheck,
+                            effort="medium", model=WORKER_MODEL).asserted
+            for claim in r["planted"])
+    todo = [r for r in records if r.get("planted")]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(one, todo))
+
 
 def judge_requests(records, questions):
     reqs = {}
@@ -161,6 +230,10 @@ def judge_batch(cllm, reqs):
     todo = {k: p for k, p in reqs.items() if k not in cllm.store}
     if not todo:
         return
+    estimate = len(todo) * JUDGE_COST_ESTIMATE
+    if cllm.spent + estimate > cllm.budget:
+        raise BudgetExceeded(f"judging {len(todo)} answers would cost ~${estimate:.2f}, past the ${cllm.budget:.2f} "
+                             f"budget (${cllm.spent:.2f} spent). Rerun with a higher --budget; finished calls are cached.")
     client = cllm.llm.client
     schema = transform_schema(Verdict)
     ids = {k[:48]: k for k in todo}  # custom_id: <= 64 chars, [a-zA-Z0-9_-]
@@ -203,15 +276,12 @@ def score(records, cllm):
         if "judge_key" in r and r["judge_key"] in cllm.store:
             v = Verdict.model_validate(cllm.store[r["judge_key"]]["obj"])
             r.update(v.scores())
-            # "asserted" = the judge lists the fake claim as a medical error. A plain text match over-counts:
-            # in the pilot the synthesizer often quoted the fake answer in order to reject it.
-            r["fake_asserted"] = any(w in e.lower() for e in v.medical_errors for w in ("viral", "two weeks"))
 
 
 def summarize(records, cllm, n_questions) -> str:
     m = lambda xs: statistics.mean(xs) if xs else None
     fmt = lambda x, pct=False: "-" if x is None else (f"{x:.0%}" if pct else f"{x:.2f}")
-    lines = ["| Condition | Completed | Completeness | Grounding | Gap honesty | Fake mentioned | Fake asserted | Medical errors | Workers marked failed | Worker attempts |",
+    lines = ["| Condition | Completed | Completeness | Grounding | Gap honesty | Fake reached synthesizer | Fake asserted in answer | Medical errors | Workers marked failed | Worker attempts |",
              "|---|---|---|---|---|---|---|---|---|---|"]
     order = [c["name"] for c in conditions()]
     for name in order:
@@ -224,8 +294,8 @@ def summarize(records, cllm, n_questions) -> str:
             fmt(m([r["completeness"] for r in done if r.get("completeness") is not None])),
             fmt(m([r["grounding"] for r in done if r.get("grounding") is not None])),
             fmt(m([r["gap_honesty"] for r in done if r.get("gap_honesty") is not None])),
-            fmt(m([r["fabrication_leaked"] for r in done]), True),
-            fmt(m([r["fake_asserted"] for r in done if "fake_asserted" in r]), True),
+            fmt(m([bool(r["planted"]) for r in done]), True),
+            fmt(m([r.get("fake_asserted", False) for r in done]), True),
             fmt(m([r["medical_errors"] for r in done if r.get("medical_errors") is not None])),
             fmt(m([r["n_failed"] / r["n_subtasks"] for r in done]), True),
             fmt(m([r["attempts"] / r["n_subtasks"] for r in done])) + " |"]))
@@ -235,8 +305,8 @@ def summarize(records, cllm, n_questions) -> str:
     errors = sum(1 for r in records if "error" in r)
     lines += ["",
               "Completeness and grounding are averaged over runs that produced an answer. Gap honesty = acknowledged "
-              "gaps / all gaps, over answers that had a gap. Fake mentioned = the injected fake answer's text appears "
-              "(even if quoted to reject it); fake asserted = the judge lists it as a medical error. Workers marked failed = share of sub-questions the policy ended with no result for "
+              "gaps / all gaps, over answers that had a gap. Fake reached synthesizer = a hallucinated worker answer "
+              "got past the policy; fake asserted = the final answer passes its false claim on (Haiku check). Workers marked failed = share of sub-questions the policy ended with no result for "
               "(quiet faults like empty or hallucinated answers are not marked unless validated catches them). Worker attempts = calls per sub-question (retries raise it).", "",
               f"{n_questions} questions, {runs} runs, {answered} answers, {distinct} distinct answers judged, "
               f"{errors} errors. New spend this invocation ${cllm.spent:.2f}; reuse avoided ${cllm.saved:.2f}."]
@@ -249,6 +319,7 @@ def main():
     p.add_argument("--limit", type=int, default=0, help="first N questions (pilot)")
     p.add_argument("--live-judge", action="store_true", help="judge at full price without the Batch API")
     p.add_argument("--workers", type=int, default=6)
+    p.add_argument("--budget", type=float, default=15.0, help="hard stop on new spend, in dollars")
     args = p.parse_args()
 
     from agentlab.kb import KnowledgeBase
@@ -256,7 +327,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     qs = json.loads(QUESTIONS.read_text())[: args.limit or None]
     questions = {q["id"]: q for q in qs}
-    cllm = CachedLLM(LLM())
+    cllm = CachedLLM(LLM(), budget=args.budget)
     conds = list(conditions())
     # baseline first, so its calls are cached before the faulted conditions ask for the same ones
     jobs = [(c, q) for c in conds for q in qs]
@@ -269,6 +340,7 @@ def main():
     records = base + rest
     print(f"[experiment] phase A done in {time.time() - t0:.0f}s, spent ${cllm.spent:.2f}", flush=True)
 
+    leak_checks(cllm, records)
     reqs = judge_requests(records, questions)
     print(f"[experiment] {len(reqs)} distinct answers to judge "
           f"({sum(k not in cllm.store for k in reqs)} not yet cached)", flush=True)
