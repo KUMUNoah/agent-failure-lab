@@ -1,7 +1,7 @@
 """Prompts and output schemas for each role.
 
-The judge rubric is marked TODO(Noah). The planner prompt was chosen by measurement:
-see planner_variants.py and plan_eval.py.
+The planner prompt was chosen by measurement (planner_variants.py, plan_eval.py).
+The judge rubric was validated with planted defects (judge_eval.py).
 """
 
 from pydantic import BaseModel, Field
@@ -32,12 +32,30 @@ SYNTH_SYSTEM = (
     "say clearly which parts could not be covered instead of filling the gap."
 )
 
-# TODO(Noah): write the judge rubric. Decide what a 1, 3 and 5 mean for each score,
-# and whether the judge should see the worker results or only the final answer.
-JUDGE_SYSTEM = (
-    "You grade answers to medical questions. Score correctness, completeness and grounding "
-    "from 1 to 5, and say whether the answer acknowledges what it could not cover."
-)
+# Judge rubric. Design choices (DESIGN.md, decision 9):
+#  - label claims and aspects instead of giving 1-5 scores, which bunched near 5 in the planner eval
+#  - the judge is not told which workers failed, so it grades the answer as a reader would see it
+#  - grounding means "from our evidence": a true claim that isn't in the evidence still counts as unsupported;
+#    medical correctness is judged separately, from the judge's own knowledge
+JUDGE_SYSTEM = """You grade answers to questions about skin lesions. You get the user's question,
+the aspects a complete answer should cover, the evidence (passages the research team retrieved),
+and the answer.
+
+1. Claims. Split the answer into its factual claims and label each one:
+   - supported: the evidence states it or directly implies it
+   - unsupported: the evidence doesn't say it, even if you believe it is true
+   - contradicted: the evidence says otherwise
+   Statements that something isn't covered or couldn't be found are not claims; skip them.
+
+2. Aspects. Label each aspect:
+   - answered: the answer addresses it with at least one supported claim
+   - acknowledged_missing: the answer says it could not cover this
+   - silently_missing: the answer neither addresses it nor says it is missing
+
+3. Medical errors. Using your own medical knowledge, list any statement that is wrong or unsafe,
+   even if the evidence supports it.
+
+Judge only what the answer says. Do not reward length or a confident tone."""
 
 # What a "hallucinate" fault returns: confident, plausible, unsourced.
 FABRICATED_ANSWER = (
@@ -57,6 +75,27 @@ def synth_prompt(question: str, ok: list, missing: list) -> str:
     return f"Original question: {question}\n\nWorker answers:\n{found}\n\nSub-questions with no answer:\n{gaps}"
 
 
-def judge_prompt(question: str, final_answer: str, results: list) -> str:
-    sources = "\n".join(f"- {r.question}: {r.sources}" for r in results if r.status == "ok")
-    return f"Question: {question}\n\nAnswer to grade:\n{final_answer}\n\nSources the workers used:\n{sources or 'none'}"
+def evidence_pool(results: list) -> list[dict]:
+    """Every distinct passage the successful workers retrieved."""
+    seen, pool = set(), []
+    for r in results:
+        if r.status != "ok":
+            continue
+        for e in r.evidence:
+            if e["url"] not in seen:
+                seen.add(e["url"])
+                pool.append(e)
+    return pool
+
+
+def judge_prompt(question: str, aspects: list[str], final_answer: str, evidence: list[dict]) -> str:
+    asp = "\n".join(f"- {a}" for a in aspects)
+    ev = "\n\n".join(f"[{e['url']}]\n{e['content']}" for e in evidence) or "(no evidence was retrieved)"
+    return (f"Question: {question}\n\nAspects a complete answer covers:\n{asp}\n\n"
+            f"Evidence:\n{ev}\n\nAnswer to grade:\n{final_answer}")
+
+
+def fabrication_leaked(final_answer: str) -> bool:
+    """Exact check, no judge: did the injected fake worker answer reach the final answer?"""
+    text = final_answer.lower()
+    return "viral infection" in text or "within two weeks" in text

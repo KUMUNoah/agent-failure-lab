@@ -52,7 +52,7 @@ def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, p
         chunks = search(subtask.question)
         answer = llm.structured(prompts.WORKER_SYSTEM, prompts.worker_prompt(subtask.question, chunks),
                                 prompts.WorkerAnswer, effort="low", model=WORKER_MODEL)
-        return WorkerResult(**base, status="ok", answer=answer.answer, sources=answer.sources)
+        return WorkerResult(**base, status="ok", answer=answer.answer, sources=answer.sources, evidence=chunks)
 
     def worker(inp: WorkerInput) -> dict:
         subtask = inp["subtask"]
@@ -83,8 +83,10 @@ def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, p
         return {"final_answer": answer.answer}
 
     def judge(state: GraphState) -> dict:
-        verdict = llm.structured(prompts.JUDGE_SYSTEM, prompts.judge_prompt(state["question"], state["final_answer"],
-                                 state["results"]), Verdict, effort="high")
+        # The judge sees the question, aspects, evidence and answer, but not which workers failed.
+        prompt = prompts.judge_prompt(state["question"], state.get("aspects", []), state["final_answer"],
+                                      prompts.evidence_pool(state["results"]))
+        verdict = llm.structured(prompts.JUDGE_SYSTEM, prompt, Verdict, effort="high")
         return {"verdict": verdict}
 
     g = StateGraph(GraphState)
