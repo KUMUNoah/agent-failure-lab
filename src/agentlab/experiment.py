@@ -102,11 +102,13 @@ def make_fake(cllm):
 def conditions(cove: bool = False):
     if cove:  # Chain-of-Verification vs the plain synthesizer, same questions and same faults
         # verify_k: passages each fact-check reads. 3 = same as workers; 8 = the fix for over-pruning
-        for tag, verify, k in (("", False, None), ("cove/", True, 3), ("cove8/", True, 8)):
-            yield {"name": f"{tag}baseline", "policy": "partial", "fault": None, "rate": 0.0, "verify": verify, "verify_k": k}
+        # rule: strict = remove/mark anything not confirmed; contradicted = fix only what a check contradicts
+        for tag, verify, k, rule in (("", False, None, "strict"), ("cove/", True, 3, "strict"),
+                                     ("cove8/", True, 8, "strict"), ("cove8c/", True, 8, "contradicted")):
+            base = {"policy": "partial", "verify": verify, "verify_k": k, "revise_rule": rule}
+            yield {"name": f"{tag}baseline", "fault": None, "rate": 0.0, **base}
             for rate in RATES:
-                yield {"name": f"{tag}partial/hallucinate/{int(rate * 100)}", "policy": "partial",
-                       "fault": "hallucinate", "rate": rate, "verify": verify, "verify_k": k}
+                yield {"name": f"{tag}partial/hallucinate/{int(rate * 100)}", "fault": "hallucinate", "rate": rate, **base}
         return
     yield {"name": "baseline", "policy": "partial", "fault": None, "rate": 0.0}
     for policy, fault, rate in product(POLICIES, FAULT_TYPES, RATES):
@@ -187,7 +189,8 @@ def run_condition(llm, search, cond, q) -> dict:
     faults = FaultConfig(rate=cond["rate"], types=[cond["fault"]] if cond["fault"] else ["crash"], seed=0)
     graph = build_graph(llm, search, faults, cond["policy"], run_id=q["id"], with_judge=False,
                         fake_answer=make_fake(llm), verify=cond.get("verify", False),
-                        verify_search=VERIFY_SEARCH.get(cond.get("verify_k")))
+                        verify_search=VERIFY_SEARCH.get(cond.get("verify_k")),
+                        revise_rule=cond.get("revise_rule", "strict"))
     rec = {"condition": cond["name"], **{k: cond[k] for k in ("policy", "fault", "rate")}, "qid": q["id"],
            "qtype": q["type"]}
     try:

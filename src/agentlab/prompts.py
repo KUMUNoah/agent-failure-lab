@@ -78,6 +78,15 @@ REVISE_SYSTEM = """You revise a draft answer using independent fact-checks from 
 Return only the revised answer, written for the user. Do not mention the drafting or fact-checking process."""
 
 
+# Alternative rule: only fix what a fact-check contradicts. The strict rule above made answers say true,
+# ordinary claims "could not be verified" because neutral fact-check answers often don't address the exact claim.
+REVISE_CONTRADICTED_SYSTEM = """You revise a draft answer using independent fact-checks from a knowledge base.
+- Correct any claim a fact-check contradicts, using the fact-check's answer.
+- Keep every other claim as written, including claims the fact-checks don't mention.
+- Keep any statements about what could not be covered.
+Return only the revised answer, written for the user. Do not mention the drafting or fact-checking process."""
+
+
 def revise_prompt(question: str, draft: str, checks: list) -> str:
     qa = "\n\n".join(f"Q: {c.question}\nA: {c.answer or '(no answer found)'}" for c in checks) or "(none)"
     return f"Original question: {question}\n\nDraft answer:\n{draft}\n\nFact-checks:\n{qa}"

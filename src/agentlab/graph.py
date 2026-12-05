@@ -30,7 +30,8 @@ class RunAborted(Exception):
 
 def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, policy: Policy, run_id: int = 0,
                 with_judge: bool = True, fake_answer: Callable[[str, list[dict]], tuple[str, str]] | None = None,
-                verify: bool = False, verify_search: Callable[[str], list[dict]] | None = None):
+                verify: bool = False, verify_search: Callable[[str], list[dict]] | None = None,
+                revise_rule: Literal["strict", "contradicted"] = "strict"):
     """fake_answer(sub_question, retrieved_chunks) -> (answer, false_claim) makes realistic hallucinations:
     plausible, specific, and citing a passage the worker really retrieved. Without it, a hallucination is the
     fixed, obviously false FABRICATED_ANSWER with no sources.
@@ -111,7 +112,8 @@ def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, p
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             checks = list(pool.map(check, enumerate(plan.questions[:6])))
-        revised = llm.structured(prompts.REVISE_SYSTEM, prompts.revise_prompt(state["question"], draft, checks),
+        system = prompts.REVISE_SYSTEM if revise_rule == "strict" else prompts.REVISE_CONTRADICTED_SYSTEM
+        revised = llm.structured(system, prompts.revise_prompt(state["question"], draft, checks),
                                  prompts.FinalAnswer, effort="medium")
         return {"final_answer": revised.answer, "draft_answer": draft, "verification": checks}
 
