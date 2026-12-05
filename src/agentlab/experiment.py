@@ -259,7 +259,11 @@ def judge_batch(cllm, reqs):
     todo = {k: p for k, p in reqs.items() if k not in cllm.store}
     if not todo:
         return
-    estimate = len(todo) * JUDGE_COST_ESTIMATE
+    # Estimate from the judge calls already paid for (x1.5 margin): a fixed $0.05 under-estimated the CoVe
+    # runs by 2x, because answers with more fact-check passages give the judge more evidence to read.
+    past = [r["cost"] for r in cllm.store.values() if r["usage"].get("model") == MODEL and r["cost"] > 0.03]
+    per_call = max(JUDGE_COST_ESTIMATE, 1.5 * statistics.mean(past)) if past else 0.15
+    estimate = len(todo) * per_call
     if cllm.spent + estimate > cllm.budget:
         raise BudgetExceeded(f"judging {len(todo)} answers would cost ~${estimate:.2f}, past the ${cllm.budget:.2f} "
                              f"budget (${cllm.spent:.2f} spent). Rerun with a higher --budget; finished calls are cached.")

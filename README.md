@@ -45,7 +45,11 @@ The judge labels each claim (supported / unsupported / contradicted against the 
 
 **No policy stopped plausible hallucinations; the synthesizer did.** Of 28 false claims that reached it, it passed on 2 (7%), flagged 14 as doubtful and dropped 12, mostly by noticing that workers' evidence disagreed. The two that got through had no contradicting evidence.
 
-**Adding Chain-of-Verification** ([Dhuliawala et al., 2023](https://arxiv.org/abs/2309.11495)) to the synthesizer cut false claims kept in the final answer from 57% to 11% (16/28 -> 3/28) at a 50% hallucination rate, raised grounding from 0.65 to 0.84, and didn't hurt clean answers. It has its own failure modes: it sometimes swapped a wrong number for another wrong number from the knowledge base, and stripped true facts its fact-checks failed to retrieve. Details: [`evals/cove_results.md`](evals/cove_results.md).
+**Adding Chain-of-Verification** ([Dhuliawala et al., 2023](https://arxiv.org/abs/2309.11495)) to the synthesizer cut false claims kept in the final answer from 57% to 11% (16/28 -> 3/28) at a 50% hallucination rate, raised grounding from 0.65 to 0.84, and didn't hurt clean answers. It had its own failure modes, which a follow-up isolated one change at a time:
+- *Swapping one wrong statistic for another* from the knowledge base: fixed by letting fact-checks read 8 passages instead of 3 (medical errors 0.37 -> 0.20).
+- *Calling true facts "could not be verified"* in 60-70% of answers: caused by the strict revision rule, not retrieval (top-8 barely helped). Revising only what a fact-check contradicts brought it to 10%, kept false-claim removal (14% kept vs 11%), and gave the most complete answers, at some cost in grounding (0.77 vs 0.86).
+
+Details: [`evals/cove_results.md`](evals/cove_results.md).
 
 Cost: $6.33 for 750 runs, by caching identical model calls (avoided ~$23) and judging through the Batch API.
 
