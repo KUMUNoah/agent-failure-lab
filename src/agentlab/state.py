@@ -71,6 +71,8 @@ class GraphState(TypedDict, total=False):
     aspects: list[str]  # what a complete answer covers; only the judge reads this
     plan: Plan
     results: Annotated[list[WorkerResult], operator.add]  # reducer: parallel workers append
+    draft_answer: str  # set only in Chain-of-Verification mode: the answer before fact-checking
+    verification: list[WorkerResult]  # CoVe fact-check questions, answered from the knowledge base
     final_answer: str
     verdict: Verdict
 

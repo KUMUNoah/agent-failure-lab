@@ -99,7 +99,15 @@ def make_fake(cllm):
     return fake
 
 
-def conditions():
+def conditions(cove: bool = False):
+    if cove:  # Chain-of-Verification vs the plain synthesizer, same questions and same faults
+        for verify in (False, True):
+            tag = "cove/" if verify else ""
+            yield {"name": f"{tag}baseline", "policy": "partial", "fault": None, "rate": 0.0, "verify": verify}
+            for rate in RATES:
+                yield {"name": f"{tag}partial/hallucinate/{int(rate * 100)}", "policy": "partial",
+                       "fault": "hallucinate", "rate": rate, "verify": verify}
+        return
     yield {"name": "baseline", "policy": "partial", "fault": None, "rate": 0.0}
     for policy, fault, rate in product(POLICIES, FAULT_TYPES, RATES):
         yield {"name": f"{policy}/{fault}/{int(rate * 100)}", "policy": policy, "fault": fault, "rate": rate}
@@ -174,7 +182,7 @@ STOP = (BudgetExceeded, OutOfCredits, anthropic.AuthenticationError)  # end the 
 def run_condition(llm, search, cond, q) -> dict:
     faults = FaultConfig(rate=cond["rate"], types=[cond["fault"]] if cond["fault"] else ["crash"], seed=0)
     graph = build_graph(llm, search, faults, cond["policy"], run_id=q["id"], with_judge=False,
-                        fake_answer=make_fake(llm))
+                        fake_answer=make_fake(llm), verify=cond.get("verify", False))
     rec = {"condition": cond["name"], **{k: cond[k] for k in ("policy", "fault", "rate")}, "qid": q["id"],
            "qtype": q["type"]}
     try:
@@ -192,7 +200,8 @@ def run_condition(llm, search, cond, q) -> dict:
                n_subtasks=len(results), n_failed=sum(r.status != "ok" for r in results),
                attempts=sum(r.attempts for r in results),
                planted=[r.planted_error for r in results if r.status == "ok" and r.planted_error],
-               evidence=prompts.evidence_pool(results))
+               evidence=prompts.evidence_pool(results + state.get("verification", [])),
+               draft=state.get("draft_answer"), n_checks=len(state.get("verification", [])))
     return rec
 
 
@@ -201,12 +210,16 @@ def run_condition(llm, search, cond, q) -> dict:
 def leak_checks(cllm, records):
     """For runs where a fake answer reached the synthesizer: what did the final answer do with the false claim?
     Opus, not Haiku: a yes/no Haiku check missed a claim that the judge also flagged as a medical error."""
+    fate = lambda claim, text: cllm.structured(LEAK_SYSTEM, f"False claim: {claim}\n\nAnswer:\n{text}", FakeFate,
+                                               effort="medium", model=MODEL).fate
+
     def one(r):
-        fates = [cllm.structured(LEAK_SYSTEM, f"False claim: {claim}\n\nAnswer:\n{r['answer']}", FakeFate,
-                                 effort="medium", model=MODEL).fate for claim in r["planted"]]
+        fates = [fate(claim, r["answer"]) for claim in r["planted"]]
         r["fake_fates"] = fates
         r["fake_asserted"] = "passed_on" in fates
         r["fake_flagged"] = "flagged" in fates and "passed_on" not in fates
+        if r.get("draft"):  # CoVe: what the draft did with the same claims, before fact-checking
+            r["draft_fates"] = [fate(claim, r["draft"]) for claim in r["planted"]]
     todo = [r for r in records if r.get("planted")]
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(one, todo))
@@ -286,12 +299,12 @@ def score(records, cllm):
             r.update(v.scores())
 
 
-def summarize(records, cllm, n_questions) -> str:
+def summarize(records, cllm, n_questions, cove=False) -> str:
     m = lambda xs: statistics.mean(xs) if xs else None
     fmt = lambda x, pct=False: "-" if x is None else (f"{x:.0%}" if pct else f"{x:.2f}")
     lines = ["| Condition | Completed | Completeness | Grounding | Gap honesty | Fake reached synthesizer | Fake passed on | Fake flagged as doubtful | Medical errors | Workers marked failed | Worker attempts |",
              "|---|---|---|---|---|---|---|---|---|---|---|"]
-    order = [c["name"] for c in conditions()]
+    order = [c["name"] for c in conditions(cove)]
     for name in order:
         rs = [r for r in records if r["condition"] == name and "error" not in r]
         done = [r for r in rs if not r.get("aborted")]
@@ -323,6 +336,22 @@ def summarize(records, cllm, n_questions) -> str:
     return "\n".join(lines)
 
 
+def cove_fates(records) -> str:
+    """Per false claim that reached the synthesizer: its fate in the draft vs after fact-checking."""
+    from collections import Counter
+    lines = ["False claims that reached the synthesizer (counted per claim):", "",
+             "| Condition | Claims | Passed on | Flagged | Dropped |", "|---|---|---|---|---|"]
+    for name in sorted({r["condition"] for r in records if "fake_fates" in r}):
+        for label, key in (("final answer", "fake_fates"), ("CoVe draft (before checks)", "draft_fates")):
+            fates = [f for r in records if r["condition"] == name for f in r.get(key, [])]
+            if not fates:
+                continue
+            c = Counter(fates); n = len(fates)
+            lines.append(f"| {name} ({label}) | {n} | {c['passed_on']} ({c['passed_on'] / n:.0%}) | "
+                         f"{c['flagged']} ({c['flagged'] / n:.0%}) | {c['dropped']} ({c['dropped'] / n:.0%}) |")
+    return "\n".join(lines)
+
+
 def main():
     load_dotenv(ROOT / ".env")
     p = argparse.ArgumentParser()
@@ -330,6 +359,7 @@ def main():
     p.add_argument("--live-judge", action="store_true", help="judge at full price without the Batch API")
     p.add_argument("--workers", type=int, default=6)
     p.add_argument("--budget", type=float, default=15.0, help="hard stop on new spend, in dollars")
+    p.add_argument("--cove", action="store_true", help="Chain-of-Verification comparison instead of the policy grid")
     args = p.parse_args()
 
     from agentlab.kb import KnowledgeBase
@@ -338,7 +368,7 @@ def main():
     qs = json.loads(QUESTIONS.read_text())[: args.limit or None]
     questions = {q["id"]: q for q in qs}
     cllm = CachedLLM(LLM(), budget=args.budget)
-    conds = list(conditions())
+    conds = list(conditions(args.cove))
     # baseline first, so its calls are cached before the faulted conditions ask for the same ones
     jobs = [(c, q) for c in conds for q in qs]
     print(f"[experiment] {len(qs)} questions x {len(conds)} conditions = {len(jobs)} runs", flush=True)
@@ -357,12 +387,17 @@ def main():
     (judge_live if args.live_judge else judge_batch)(cllm, reqs)
     score(records, cllm)
 
-    tag = f"pilot{args.limit}" if args.limit else "full"
+    tag = ("cove_" if args.cove else "") + (f"pilot{args.limit}" if args.limit else "full")
     (OUT / f"{tag}.json").write_text(json.dumps([{k: v for k, v in r.items() if k != "evidence"} for r in records], indent=1))
-    text = summarize(records, cllm, len(qs))
+    text = summarize(records, cllm, len(qs), args.cove)
+    if args.cove:
+        text += "\n\n" + cove_fates(records)
     print(text)
     if not args.limit:
-        RESULTS_MD.write_text("# Failure experiment\n\n" + text + "\n")
+        if args.cove:
+            (ROOT / "evals" / "cove_results.md").write_text("# Chain-of-Verification vs plain synthesizer\n\n" + text + "\n")
+        else:
+            RESULTS_MD.write_text("# Failure experiment\n\n" + text + "\n")
 
 
 if __name__ == "__main__":

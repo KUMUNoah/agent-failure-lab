@@ -9,6 +9,7 @@ Failure policies (the variable in the experiment) decide what a worker does when
   - validated:  partial + reject worker answers with no sources (catches silent hallucination)
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Literal
 
 from langgraph.graph import END, START, StateGraph
@@ -28,10 +29,13 @@ class RunAborted(Exception):
 
 
 def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, policy: Policy, run_id: int = 0,
-                with_judge: bool = True, fake_answer: Callable[[str, list[dict]], tuple[str, str]] | None = None):
+                with_judge: bool = True, fake_answer: Callable[[str, list[dict]], tuple[str, str]] | None = None,
+                verify: bool = False):
     """fake_answer(sub_question, retrieved_chunks) -> (answer, false_claim) makes realistic hallucinations:
     plausible, specific, and citing a passage the worker really retrieved. Without it, a hallucination is the
-    fixed, obviously false FABRICATED_ANSWER with no sources."""
+    fixed, obviously false FABRICATED_ANSWER with no sources.
+    verify=True adds Chain-of-Verification to the synthesizer: draft, plan fact-check questions, answer them
+    independently from the knowledge base (no faults injected there), then revise."""
 
     def planner(state: GraphState) -> dict:
         plan = llm.structured(prompts.PLANNER_SYSTEM, state["question"], Plan, effort="medium")
@@ -90,12 +94,31 @@ def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, p
         missing = [r for r in state["results"] if r.status != "ok"]
         answer = llm.structured(prompts.SYNTH_SYSTEM, prompts.synth_prompt(state["question"], ok, missing),
                                 prompts.FinalAnswer, effort="medium")
-        return {"final_answer": answer.answer}
+        if not verify:
+            return {"final_answer": answer.answer}
+
+        draft = answer.answer
+        plan = llm.structured(prompts.VERIFY_PLAN_SYSTEM, f"Question: {state['question']}\n\nDraft answer:\n{draft}",
+                              prompts.VerificationPlan, effort="medium")
+
+        def check(i_q):
+            i, q = i_q
+            chunks = search(q)
+            a = llm.structured(prompts.WORKER_SYSTEM, prompts.worker_prompt(q, chunks), prompts.WorkerAnswer,
+                               effort="low", model=WORKER_MODEL)
+            return WorkerResult(subtask_id=100 + i, question=q, status="ok", answer=a.answer, sources=a.sources,
+                                evidence=chunks)
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            checks = list(pool.map(check, enumerate(plan.questions[:6])))
+        revised = llm.structured(prompts.REVISE_SYSTEM, prompts.revise_prompt(state["question"], draft, checks),
+                                 prompts.FinalAnswer, effort="medium")
+        return {"final_answer": revised.answer, "draft_answer": draft, "verification": checks}
 
     def judge(state: GraphState) -> dict:
         # The judge sees the question, aspects, evidence and answer, but not which workers failed.
         prompt = prompts.judge_prompt(state["question"], state.get("aspects", []), state["final_answer"],
-                                      prompts.evidence_pool(state["results"]))
+                                      prompts.evidence_pool(state["results"] + state.get("verification", [])))
         verdict = llm.structured(prompts.JUDGE_SYSTEM, prompt, Verdict, effort="high")
         return {"verdict": verdict}
 

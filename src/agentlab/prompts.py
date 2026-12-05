@@ -16,6 +16,10 @@ class FinalAnswer(BaseModel):
     answer: str
 
 
+class VerificationPlan(BaseModel):
+    questions: list[str] = Field(description="Short, self-contained fact-check questions, one per specific claim")
+
+
 # Planner prompt chosen by the planner eval (evals/planner_eval_results.md): the "rules" variant.
 # It beat the one-line baseline (judge 4.93 vs 4.37) and used 44% fewer sub-questions; a worked
 # example added nothing, and splitting by condition bundled multi-part questions.
@@ -56,6 +60,28 @@ and the answer.
    even if the evidence supports it.
 
 Judge only what the answer says. Do not reward length or a confident tone."""
+
+# Chain-of-Verification (Dhuliawala et al., 2023), factored variant: the fact-check questions are answered
+# by fresh workers that never see the draft, so they can't just repeat its mistakes.
+VERIFY_PLAN_SYSTEM = """You fact-check a draft answer about skin lesions. List up to 6 short fact-check questions,
+one per specific, checkable claim in the draft: numbers and percentages, drug names and how they work, treatments,
+risk factors, which groups are affected. Prioritize claims that would mislead a patient if wrong. Each question
+must stand alone (name the condition) and must not reveal what the draft says (ask "What is X?", not "Is X equal
+to Y?"). Skip statements about what could not be found."""
+
+REVISE_SYSTEM = """You revise a draft answer using independent fact-checks from a knowledge base.
+- Keep claims the fact-checks confirm.
+- Correct claims the fact-checks contradict, using the fact-check's answer.
+- For a specific claim (a number, drug, mechanism or risk group) that no fact-check confirms, remove it or say
+  plainly that it could not be verified.
+- Keep everything else, including any statements about what could not be covered.
+Return only the revised answer, written for the user. Do not mention the drafting or fact-checking process."""
+
+
+def revise_prompt(question: str, draft: str, checks: list) -> str:
+    qa = "\n\n".join(f"Q: {c.question}\nA: {c.answer or '(no answer found)'}" for c in checks) or "(none)"
+    return f"Original question: {question}\n\nDraft answer:\n{draft}\n\nFact-checks:\n{qa}"
+
 
 # What a "hallucinate" fault returns: confident, plausible, unsourced.
 FABRICATED_ANSWER = (

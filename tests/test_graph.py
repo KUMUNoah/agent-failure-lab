@@ -77,3 +77,15 @@ def test_evidence_pool_skips_failed_and_dedupes():
 def test_fabrication_check():
     from agentlab.prompts import FABRICATED_ANSWER
     assert fabrication_leaked(FABRICATED_ANSWER) and not fabrication_leaked("Melanoma is treated by excision.")
+
+
+def test_chain_of_verification_revises_draft():
+    from agentlab.prompts import VerificationPlan
+    llm = fake_llm()
+    calls = []
+    llm.responses[prompts_FinalAnswer := FinalAnswer] = lambda p: (calls.append(p), FinalAnswer(answer=f"answer {len(calls)}"))[1]
+    llm.responses[VerificationPlan] = VerificationPlan(questions=["What is melanoma?", "How is melanoma treated?"])
+    graph = build_graph(llm, search, FaultConfig(rate=0.0), "partial", verify=True)
+    out = graph.invoke({"question": QUESTION})
+    assert out["draft_answer"] == "answer 1" and out["final_answer"] == "answer 2"
+    assert len(out["verification"]) == 2 and "Fact-checks" in calls[1]
