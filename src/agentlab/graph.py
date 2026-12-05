@@ -27,7 +27,8 @@ class RunAborted(Exception):
     """Raised under fail_fast when any worker fails."""
 
 
-def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, policy: Policy, run_id: int = 0):
+def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, policy: Policy, run_id: int = 0,
+                with_judge: bool = True):
 
     def planner(state: GraphState) -> dict:
         plan = llm.structured(prompts.PLANNER_SYSTEM, state["question"], Plan, effort="medium")
@@ -93,10 +94,14 @@ def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, p
     g.add_node("planner", planner)
     g.add_node("worker", worker)
     g.add_node("synthesizer", synthesizer)
-    g.add_node("judge", judge)
+    if with_judge:
+        g.add_node("judge", judge)
     g.add_edge(START, "planner")
     g.add_conditional_edges("planner", fan_out, ["worker"])
     g.add_edge("worker", "synthesizer")  # waits for every parallel worker before running
-    g.add_edge("synthesizer", "judge")
-    g.add_edge("judge", END)
+    if with_judge:
+        g.add_edge("synthesizer", "judge")
+        g.add_edge("judge", END)
+    else:  # the experiment judges later, in one discounted batch
+        g.add_edge("synthesizer", END)
     return g.compile()
