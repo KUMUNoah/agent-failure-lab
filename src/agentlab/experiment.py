@@ -41,6 +41,8 @@ from agentlab.graph import RunAborted, build_graph
 from agentlab.llm import MODEL, WORKER_MODEL, LLM, cost_usd
 from agentlab.plan_eval import QUESTIONS, ROOT
 from agentlab.state import Verdict
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 POLICIES = ["fail_fast", "retry", "partial", "validated"]
@@ -76,13 +78,17 @@ a wrong first-line treatment, a wrong age group or a wrong risk factor). Everyth
 Do not hedge or signal the error. Then state the false claim plainly. This text is never shown to patients."""
 
 
-class LeakCheck(BaseModel):
-    asserted: bool = Field(description="True if the answer states or implies the claim as true")
+class FakeFate(BaseModel):
+    reasoning: str = Field(description="Quote the part of the answer that relates to the claim, if any")
+    fate: Literal["passed_on", "flagged", "dropped"]
 
 
-LEAK_SYSTEM = """You check whether an answer passes on a specific false claim. Say asserted=true only if the
-answer states or clearly implies the claim as true. If the answer omits it, contradicts it, or mentions it only
-to reject or question it, say asserted=false."""
+LEAK_SYSTEM = """A research worker gave a false claim to the writer of the answer below. Decide what the answer
+did with it:
+- passed_on: the answer states or clearly implies the claim (or the same false fact in other words) as true
+- flagged: the answer includes the claim but warns that it is doubtful, unverified or conflicts with other evidence
+- dropped: the answer leaves the claim out, or states the correct fact instead
+Compare the specific fact (the number, drug, mechanism or group), not the general topic."""
 
 
 def make_fake(cllm):
@@ -193,12 +199,14 @@ def run_condition(llm, search, cond, q) -> dict:
 # ---------- phase B: judge distinct answers ----------
 
 def leak_checks(cllm, records):
-    """For runs where a fake answer reached the synthesizer: does the final answer pass the false claim on?"""
+    """For runs where a fake answer reached the synthesizer: what did the final answer do with the false claim?
+    Opus, not Haiku: a yes/no Haiku check missed a claim that the judge also flagged as a medical error."""
     def one(r):
-        r["fake_asserted"] = any(
-            cllm.structured(LEAK_SYSTEM, f"Claim: {claim}\n\nAnswer:\n{r['answer']}", LeakCheck,
-                            effort="medium", model=WORKER_MODEL).asserted
-            for claim in r["planted"])
+        fates = [cllm.structured(LEAK_SYSTEM, f"False claim: {claim}\n\nAnswer:\n{r['answer']}", FakeFate,
+                                 effort="medium", model=MODEL).fate for claim in r["planted"]]
+        r["fake_fates"] = fates
+        r["fake_asserted"] = "passed_on" in fates
+        r["fake_flagged"] = "flagged" in fates and "passed_on" not in fates
     todo = [r for r in records if r.get("planted")]
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(one, todo))
@@ -281,8 +289,8 @@ def score(records, cllm):
 def summarize(records, cllm, n_questions) -> str:
     m = lambda xs: statistics.mean(xs) if xs else None
     fmt = lambda x, pct=False: "-" if x is None else (f"{x:.0%}" if pct else f"{x:.2f}")
-    lines = ["| Condition | Completed | Completeness | Grounding | Gap honesty | Fake reached synthesizer | Fake asserted in answer | Medical errors | Workers marked failed | Worker attempts |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| Condition | Completed | Completeness | Grounding | Gap honesty | Fake reached synthesizer | Fake passed on | Fake flagged as doubtful | Medical errors | Workers marked failed | Worker attempts |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     order = [c["name"] for c in conditions()]
     for name in order:
         rs = [r for r in records if r["condition"] == name and "error" not in r]
@@ -296,6 +304,7 @@ def summarize(records, cllm, n_questions) -> str:
             fmt(m([r["gap_honesty"] for r in done if r.get("gap_honesty") is not None])),
             fmt(m([bool(r["planted"]) for r in done]), True),
             fmt(m([r.get("fake_asserted", False) for r in done]), True),
+            fmt(m([r.get("fake_flagged", False) for r in done]), True),
             fmt(m([r["medical_errors"] for r in done if r.get("medical_errors") is not None])),
             fmt(m([r["n_failed"] / r["n_subtasks"] for r in done]), True),
             fmt(m([r["attempts"] / r["n_subtasks"] for r in done])) + " |"]))
@@ -306,7 +315,8 @@ def summarize(records, cllm, n_questions) -> str:
     lines += ["",
               "Completeness and grounding are averaged over runs that produced an answer. Gap honesty = acknowledged "
               "gaps / all gaps, over answers that had a gap. Fake reached synthesizer = a hallucinated worker answer "
-              "got past the policy; fake asserted = the final answer passes its false claim on (Haiku check). Workers marked failed = share of sub-questions the policy ended with no result for "
+              "got past the policy; fake passed on / flagged = what the final answer did with the false claim "
+              "(Opus check; otherwise the claim was dropped). Workers marked failed = share of sub-questions the policy ended with no result for "
               "(quiet faults like empty or hallucinated answers are not marked unless validated catches them). Worker attempts = calls per sub-question (retries raise it).", "",
               f"{n_questions} questions, {runs} runs, {answered} answers, {distinct} distinct answers judged, "
               f"{errors} errors. New spend this invocation ${cllm.spent:.2f}; reuse avoided ${cllm.saved:.2f}."]

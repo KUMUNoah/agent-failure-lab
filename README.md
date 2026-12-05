@@ -30,7 +30,22 @@ Details: [`evals/planner_eval_results.md`](evals/planner_eval_results.md), [`eva
 
 The judge labels each claim (supported / unsupported / contradicted against the retrieved evidence) and each aspect of the question (answered / acknowledged as missing / silently missing), and lists medical errors separately; scores are computed from the labels. On planted defects in 8 real pipeline answers it labeled every injected false claim contradicted (8/8), kept "in the evidence" separate from "medically true" (8/8), and caught every hidden and every acknowledged gap where one was really removed (6/6 each). Details: [`evals/answer_judge_validation.md`](evals/answer_judge_validation.md).
 
-**Next:** run the failure-policy experiment (policies x fault rates x fault types).
+## The failure experiment
+
+750 runs: 4 failure policies x 3 fault types (crash, empty answer, plausible hallucination citing a real passage) x 2 fault rates, plus a no-fault baseline, on 30 questions. Full table and findings: [`evals/experiment_results.md`](evals/experiment_results.md).
+
+| At a 50% fault rate | Completeness (baseline 0.78) | Notes |
+|---|---|---|
+| Crash: partial | 0.47 | keeps going with what's left |
+| Crash: retry / validated | 0.75 | 1.7-1.9 worker calls per sub-question |
+| Crash: fail-fast | answers only 33% of runs | |
+| Empty answer: retry / fail-fast / partial | 0.46 | nothing raises, so they can't tell |
+| Empty answer: validated | 0.74 | the only policy that checks output |
+| Plausible hallucination: any policy | 0.83-0.86 | grounding 0.92 -> 0.65; fakes reach the synthesizer in 67-70% of runs |
+
+**No policy stopped plausible hallucinations; the synthesizer did.** Of 28 false claims that reached it, it passed on 2 (7%), flagged 14 as doubtful and dropped 12, mostly by noticing that workers' evidence disagreed. The two that got through had no contradicting evidence.
+
+Cost: $6.33 for 750 runs, by caching identical model calls (avoided ~$23) and judging through the Batch API.
 
 ## Run it
 
