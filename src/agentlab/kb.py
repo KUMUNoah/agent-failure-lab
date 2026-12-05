@@ -33,9 +33,9 @@ class KnowledgeBase:
         self.top_k = top_k
         self._lock = threading.Lock()  # parallel workers share one embedding model
 
-    def search(self, query: str) -> list[dict]:
+    def search(self, query: str, k: int | None = None) -> list[dict]:
         with self._lock:
             q = self.model.encode([query], normalize_embeddings=True)[0]
-        top = np.argsort(-self.emb @ q)[: self.top_k]
+        top = np.argsort(-self.emb @ q)[: k or self.top_k]
         return [{"url": f"{self.chunks[i]['url']}#chunk{self.chunks[i]['chunk_index']}",
                  "content": self.chunks[i]["content"]} for i in top]

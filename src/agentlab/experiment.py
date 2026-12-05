@@ -101,12 +101,12 @@ def make_fake(cllm):
 
 def conditions(cove: bool = False):
     if cove:  # Chain-of-Verification vs the plain synthesizer, same questions and same faults
-        for verify in (False, True):
-            tag = "cove/" if verify else ""
-            yield {"name": f"{tag}baseline", "policy": "partial", "fault": None, "rate": 0.0, "verify": verify}
+        # verify_k: passages each fact-check reads. 3 = same as workers; 8 = the fix for over-pruning
+        for tag, verify, k in (("", False, None), ("cove/", True, 3), ("cove8/", True, 8)):
+            yield {"name": f"{tag}baseline", "policy": "partial", "fault": None, "rate": 0.0, "verify": verify, "verify_k": k}
             for rate in RATES:
                 yield {"name": f"{tag}partial/hallucinate/{int(rate * 100)}", "policy": "partial",
-                       "fault": "hallucinate", "rate": rate, "verify": verify}
+                       "fault": "hallucinate", "rate": rate, "verify": verify, "verify_k": k}
         return
     yield {"name": "baseline", "policy": "partial", "fault": None, "rate": 0.0}
     for policy, fault, rate in product(POLICIES, FAULT_TYPES, RATES):
@@ -160,7 +160,7 @@ class CachedLLM:
             try:
                 obj, usage = self.llm.structured(system, prompt, schema, effort=effort, model=model, return_usage=True)
             except anthropic.BadRequestError as e:
-                if "credit" in str(e).lower():
+                if "credit" in str(e).lower() or "usage limit" in str(e).lower():
                     raise OutOfCredits(str(e)) from e
                 raise
             cost = cost_usd(usage)
@@ -176,13 +176,18 @@ class CachedLLM:
 
 # ---------- phase A: pipeline without the judge ----------
 
+VERIFY_SEARCH = {}  # verify_k -> search function, filled in main() once the knowledge base is loaded
+UNVERIFIED = ("could not be verified", "couldn't be verified", "could not verify", "not be confirmed",
+              "could not be confirmed", "unverified")
+
 STOP = (BudgetExceeded, OutOfCredits, anthropic.AuthenticationError)  # end the whole run, don't log 750 errors
 
 
 def run_condition(llm, search, cond, q) -> dict:
     faults = FaultConfig(rate=cond["rate"], types=[cond["fault"]] if cond["fault"] else ["crash"], seed=0)
     graph = build_graph(llm, search, faults, cond["policy"], run_id=q["id"], with_judge=False,
-                        fake_answer=make_fake(llm), verify=cond.get("verify", False))
+                        fake_answer=make_fake(llm), verify=cond.get("verify", False),
+                        verify_search=VERIFY_SEARCH.get(cond.get("verify_k")))
     rec = {"condition": cond["name"], **{k: cond[k] for k in ("policy", "fault", "rate")}, "qid": q["id"],
            "qtype": q["type"]}
     try:
@@ -349,6 +354,13 @@ def cove_fates(records) -> str:
             c = Counter(fates); n = len(fates)
             lines.append(f"| {name} ({label}) | {n} | {c['passed_on']} ({c['passed_on'] / n:.0%}) | "
                          f"{c['flagged']} ({c['flagged'] / n:.0%}) | {c['dropped']} ({c['dropped'] / n:.0%}) |")
+    lines += ["", "Over-pruning check: answers that say some fact \"could not be verified\" (or similar):", "",
+              "| Condition | Answers with such a statement |", "|---|---|"]
+    for name in [c["name"] for c in conditions(True)]:
+        rs = [r for r in records if r["condition"] == name and r.get("answer")]
+        if rs:
+            n = sum(any(p in r["answer"].lower() for p in UNVERIFIED) for r in rs)
+            lines.append(f"| {name} | {n}/{len(rs)} ({n / len(rs):.0%}) |")
     return "\n".join(lines)
 
 
@@ -364,6 +376,7 @@ def main():
 
     from agentlab.kb import KnowledgeBase
     kb = KnowledgeBase()
+    VERIFY_SEARCH.update({3: kb.search, 8: lambda q: kb.search(q, k=8)})
     OUT.mkdir(parents=True, exist_ok=True)
     qs = json.loads(QUESTIONS.read_text())[: args.limit or None]
     questions = {q["id"]: q for q in qs}

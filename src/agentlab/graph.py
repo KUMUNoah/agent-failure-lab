@@ -30,7 +30,7 @@ class RunAborted(Exception):
 
 def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, policy: Policy, run_id: int = 0,
                 with_judge: bool = True, fake_answer: Callable[[str, list[dict]], tuple[str, str]] | None = None,
-                verify: bool = False):
+                verify: bool = False, verify_search: Callable[[str], list[dict]] | None = None):
     """fake_answer(sub_question, retrieved_chunks) -> (answer, false_claim) makes realistic hallucinations:
     plausible, specific, and citing a passage the worker really retrieved. Without it, a hallucination is the
     fixed, obviously false FABRICATED_ANSWER with no sources.
@@ -103,7 +103,7 @@ def build_graph(llm, search: Callable[[str], list[dict]], faults: FaultConfig, p
 
         def check(i_q):
             i, q = i_q
-            chunks = search(q)
+            chunks = (verify_search or search)(q)  # fact-checks may read more passages than workers
             a = llm.structured(prompts.WORKER_SYSTEM, prompts.worker_prompt(q, chunks), prompts.WorkerAnswer,
                                effort="low", model=WORKER_MODEL)
             return WorkerResult(subtask_id=100 + i, question=q, status="ok", answer=a.answer, sources=a.sources,
